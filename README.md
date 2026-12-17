@@ -25,7 +25,7 @@ Put the resulting file in the same directory as the `PKGBUILD` before building, 
 ## Installing
 
 ```bash
-git clone https://gitlab.com/yamakoira/linux-oled-dkms.git
+git clone https://github.com/yamakoira/linux-oled-dkms.git
 cd linux-oled-dkms
 
 # put intel_legacy_panel_data.bin next to the PKGBUILD (see above)
