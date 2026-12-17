@@ -8,7 +8,10 @@ Date:   Tue Feb 17 13:24:52 2026 -0500
 	lengths, ACL table sized from brightness_for_acl, base/delta bounds),
 	error checks in the gamma readout, NULL checks on allocations,
 	static inline sign(), deferred re-setup eliminated from the enable/set/disable
-	callbacks, <linux/...> includes. DPCD write sequences are unchanged.
+	callbacks, <linux/...> includes, MODULE_FIRMWARE() for the panel data
+	(so mkinitcpio packs it with i915), setup fails instead of continuing
+	when the ELVSS max offset can't be read. DPCD write sequences are
+	unchanged.
 
 diff --git a/drivers/gpu/drm/i915/Makefile b/drivers/gpu/drm/i915/Makefile
 index 4db24050edb0..4606ab7e2cb4 100644
@@ -99,7 +102,7 @@ new file mode 100644
 index 000000000000..f6fd003ee8fc
 --- /dev/null
 +++ b/drivers/gpu/drm/i915/display/intel_dp_legacy_oled_brightness.c
-@@ -0,0 +1,545 @@
+@@ -0,0 +1,553 @@
 +// SPDX-License-Identifier: MIT
 +/*
 + * Copyright © 2025 Chris Xiong
@@ -107,6 +110,7 @@ index 000000000000..f6fd003ee8fc
 +
 +#include <linux/delay.h>
 +#include <linux/firmware.h>
++#include <linux/module.h>
 +#include <linux/slab.h>
 +#include <linux/stdarg.h>
 +
@@ -172,7 +176,7 @@ index 000000000000..f6fd003ee8fc
 +	struct intel_display *display = to_intel_display(connector);
 +	struct intel_dp *intel_dp = enc_to_intel_dp(connector->encoder);
 +	struct drm_dp_aux *aux = &intel_dp->aux;
-+	char *handshake_str = "PARAAUX-REG";
++	const char *handshake_str = "PARAAUX-REG";
 +	u8 v, i, retries;
 +	int ret;
 +
@@ -199,7 +203,7 @@ index 000000000000..f6fd003ee8fc
 +	return false;
 +}
 +
-+static void intel_dp_aux_legacy_get_elvss_max_offset(struct intel_connector *connector)
++static bool intel_dp_aux_legacy_get_elvss_max_offset(struct intel_connector *connector)
 +{
 +	struct intel_display *display = to_intel_display(connector);
 +	struct intel_dp *intel_dp = enc_to_intel_dp(connector->encoder);
@@ -211,20 +215,21 @@ index 000000000000..f6fd003ee8fc
 +	const u8 value_seq1[11]    = { 0x02,  0x7f,  0x01,  0x07,  0xff,  0x04,  0x03,  0x04,
 +				       0x06,  0x26,  0x0a};
 +
-+	if (intel_dp_aux_legacy_handshake(connector)) {
-+		if (!intel_dp_aux_legacy_write_sequence(aux, address_seq1, value_seq1, 11)) {
-+			drm_err(display->drm, "%s: write failed", __func__);
-+			return;
-+		}
-+		if (drm_dp_dpcd_readb(aux, 0x493, &panel_data->elvss_max_offset) < 1) {
-+			drm_err(display->drm, "%s: read failed", __func__);
-+			return;
-+		}
-+		drm_dbg_kms(display->drm, "%s: ELVSS max offset: %d", __func__,
-+			    (int)panel_data->elvss_max_offset);
-+	} else {
++	if (!intel_dp_aux_legacy_handshake(connector)) {
 +		drm_err(display->drm, "%s: handshake failed", __func__);
++		return false;
 +	}
++	if (!intel_dp_aux_legacy_write_sequence(aux, address_seq1, value_seq1, 11)) {
++		drm_err(display->drm, "%s: write failed", __func__);
++		return false;
++	}
++	if (drm_dp_dpcd_readb(aux, 0x493, &panel_data->elvss_max_offset) < 1) {
++		drm_err(display->drm, "%s: read failed", __func__);
++		return false;
++	}
++	drm_dbg_kms(display->drm, "%s: ELVSS max offset: %d", __func__,
++		    (int)panel_data->elvss_max_offset);
++	return true;
 +}
 +
 +static bool intel_dp_aux_legacy_get_tcon_gamma(struct intel_connector *connector)
@@ -485,6 +490,9 @@ index 000000000000..f6fd003ee8fc
 +	return fw_read_data(fw, read_ptr, output, len);
 +}
 +
++#define INTEL_LEGACY_PANEL_DATA_FW "intel_legacy_panel_data.bin"
++MODULE_FIRMWARE(INTEL_LEGACY_PANEL_DATA_FW);
++
 +static int intel_dp_aux_legacy_load_panel_properties(struct intel_connector *connector)
 +{
 +	struct intel_display *display = to_intel_display(connector);
@@ -497,7 +505,7 @@ index 000000000000..f6fd003ee8fc
 +	const struct firmware *fw;
 +	const u8 *pdata;
 +
-+	ret = request_firmware(&fw, "intel_legacy_panel_data.bin", dev);
++	ret = request_firmware(&fw, INTEL_LEGACY_PANEL_DATA_FW, dev);
 +	if (ret < 0)
 +		return ret;
 +	ret = 0;
@@ -568,7 +576,10 @@ index 000000000000..f6fd003ee8fc
 +		ret = -ENODEV;
 +		goto fail;
 +	}
-+	intel_dp_aux_legacy_get_elvss_max_offset(connector);
++	if (!intel_dp_aux_legacy_get_elvss_max_offset(connector)) {
++		ret = -ENODEV;
++		goto fail;
++	}
 +	intel_dp_aux_legacy_calculate_interpolated_values(connector);
 +	panel_data->values_initialized = true;
 +	ret = 0;

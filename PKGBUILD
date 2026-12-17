@@ -5,8 +5,9 @@
 #   KERNEL_PKG=linux-lts makepkg -si     # follow a different kernel package
 #   KVER=7.2.15 makepkg -si              # force a specific kernel version
 #
-# One kernel flavour at a time: DKMS builds the same i915 source for every
-# installed kernel, so keep this to the kernel package you actually run.
+# One kernel series at a time: dkms.conf limits the build to the series this
+# package was made for (BUILD_EXCLUSIVE_KERNEL). Other installed kernels in
+# that same series (say linux-zen next to linux) would still get it.
 
 _kernel_version() {
     local raw
@@ -43,15 +44,28 @@ _srcver=$pkgver
 [[ $pkgver =~ ^[0-9]+\.[0-9]+\.0$ ]] && _srcver=${pkgver%.0}
 
 source=(
-    "https://cdn.kernel.org/pub/linux/kernel/v${_srcver%%.*}.x/linux-${_srcver}.tar.xz"
+    "https://cdn.kernel.org/pub/linux/kernel/v${_srcver%%.*}.x/linux-${_srcver}.tar."{xz,sign}
     "intel_legacy_panel_data.bin"
     "i915-oled.conf"
     "dkms.conf"
     "linux-legacy-oled-brightness.patch"
 )
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+# Only the parts of the kernel tree this package uses get extracted (see prepare)
+noextract=("linux-${_srcver}.tar.xz")
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+# The .tar.sign covers the kernel tarball; same keys Arch's own linux package uses
+validpgpkeys=(
+    'ABAF11C65A2970B130ABE3C479BE3E4300411886'  # Linus Torvalds
+    '647F28654894E3BD457199BE38DBBDC86092693E'  # Greg Kroah-Hartman
+)
 
 prepare() {
+    # The DKMS tree only needs i915 and platform/x86; xe/Makefile is touched by the patch.
+    rm -rf "$srcdir/linux-${_srcver}"
+    bsdtar -xf "$srcdir/linux-${_srcver}.tar.xz" -C "$srcdir" \
+        "linux-${_srcver}/drivers/gpu/drm/i915" \
+        "linux-${_srcver}/drivers/gpu/drm/xe/Makefile" \
+        "linux-${_srcver}/drivers/platform/x86"
     cd "$srcdir/linux-${_srcver}"
 
     if ! patch -Np1 --dry-run -i "$srcdir/linux-legacy-oled-brightness.patch" >/dev/null; then
@@ -111,9 +125,12 @@ package() {
     cp -r "$srcdir/linux-${_srcver}/drivers/gpu/drm/i915" "$dkmsdir/drivers/gpu/drm/"
     cp -r "$srcdir/linux-${_srcver}/drivers/platform/x86" "$dkmsdir/drivers/platform/"
 
-    # 4. dkms.conf (version filled in from pkgver)
+    # 4. dkms.conf (version and kernel series filled in from pkgver)
     install -Dm644 "$srcdir/dkms.conf" "$dkmsdir/dkms.conf"
-    sed -i "s|@PKGVER@|$pkgver|" "$dkmsdir/dkms.conf"
+    local _major=${pkgver%%.*} _rest=${pkgver#*.}
+    local _minor=${_rest%%.*}
+    sed -i -e "s|@PKGVER@|$pkgver|" \
+        -e "s|@SERIES@|${_major}\\\\.${_minor}|" "$dkmsdir/dkms.conf"
 
     # 5. Kbuild shim for the i915 subdirectory
     cat << 'KBUILD' > "$dkmsdir/drivers/gpu/drm/i915/Kbuild"

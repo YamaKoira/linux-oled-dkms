@@ -25,7 +25,7 @@ Put the resulting file in the same directory as the `PKGBUILD` before building, 
 ## Installing
 
 ```bash
-git clone https://gitlab.com/yamakoira/linux-oled-dkms.git
+git clone https://github.com/yamakoira/linux-oled-dkms.git
 cd linux-oled-dkms
 
 # put intel_legacy_panel_data.bin next to the PKGBUILD (see above)
@@ -33,10 +33,14 @@ cd linux-oled-dkms
 # you need headers for your kernel, e.g.:
 sudo pacman -S linux-headers
 
+# makepkg checks the kernel tarball's signature, so import the kernel.org
+# signing keys once (Linus Torvalds and Greg Kroah-Hartman):
+gpg --locate-keys torvalds@kernel.org gregkh@kernel.org
+
 makepkg -si
 ```
 
-mkinitcpio should run on its own during install, so you probably don't need to do anything else. But if you have `i915` in the `MODULES` array of your `mkinitcpio.conf` (early KMS), rebuild the initramfs to be safe:
+If i915 is loaded from your initramfs (early KMS), the patched module and the panel data both need to be in it. That's the case if `kms` is in the `HOOKS` array of your `mkinitcpio.conf` (the default since 2023) or `i915` is in `MODULES`. The module declares the panel data as its firmware, so mkinitcpio picks it up by itself. mkinitcpio should also run on its own during install, but to be safe rebuild the initramfs:
 
 ```bash
 sudo mkinitcpio -P
@@ -47,16 +51,19 @@ Then reboot so the patched module and firmware get loaded.
 ## Checking that it worked
 
 ```bash
+modinfo -n i915
 cat /sys/module/i915/parameters/enable_dpcd_backlight
 ```
 
-This should print `99`. After that, your brightness keys, desktop slider, `brightnessctl` or `light` should all work.
+The first should point into `.../updates/dkms/`, which means the patched module is the one in use (the stock one lives under `kernel/drivers/gpu/drm/i915/`). The second should print `99`. After that, your brightness keys, desktop slider, `brightnessctl` or `light` should all work.
+
+If brightness still doesn't change, `sudo dmesg | grep -i legacy` shows whether the panel setup failed, for example because the panel data couldn't be loaded.
 
 ## After a kernel update
 
 DKMS ships the i915 source from the kernel version you built the package against (say 7.2.14). On a patch update (7.2.14 to 7.2.15) it rebuilds that same source against the new headers, which normally just works.
 
-On a new kernel series (7.2 to 7.3) the old source will most likely not build. i915 then falls back to the unpatched in-tree driver and brightness control disappears. Rebuild the package against the new kernel to fix it:
+On a new kernel series (7.2 to 7.3) DKMS skips the build, because the old source most likely wouldn't build there anyway. i915 then falls back to the unpatched in-tree driver and brightness control disappears. Rebuild the package against the new kernel to fix it:
 
 ```bash
 makepkg -si
