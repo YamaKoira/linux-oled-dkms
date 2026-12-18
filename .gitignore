@@ -1,1 +1,9 @@
+# makepkg build output
+src/
+pkg/
+*.pkg.tar.*
+linux-*.tar.*
+
+# Panel data blob: extracted from Lenovo's driver, not redistributable
+*.bin
 .history
